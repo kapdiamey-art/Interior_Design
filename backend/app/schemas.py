@@ -23,6 +23,7 @@ class SupabaseSyncReq(BaseModel):
     email: str
     name: Optional[str] = None
     role: Optional[str] = "customer"
+    access_token: Optional[str] = None
 
 
 class TokenResponse(BaseModel):

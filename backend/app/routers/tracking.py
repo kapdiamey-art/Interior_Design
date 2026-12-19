@@ -65,8 +65,12 @@ def update_milestone(
     project_id: str,
     milestone_id: str,
     req: UpdateMilestoneReq,
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    if not any(r in ("admin", "vendor", "team", "team_manager", "team_coordinator", "team_technician") for r in roles):
+        raise HTTPException(403, "Not authorized to update milestones")
     milestone = db.query(Milestone).filter(
         Milestone.id == milestone_id,
         Milestone.project_id == project_id

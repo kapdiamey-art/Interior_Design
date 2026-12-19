@@ -1,12 +1,13 @@
 """Inquiry Router — lead capture and management."""
 import uuid
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 from typing import Optional
 
 from ..db import get_db
-from ..models import Inquiry
+from ..models import Inquiry, User
 from ..schemas import InquiryReq, InquiryOut
+from ..auth_utils import current_user
 
 router = APIRouter()
 
@@ -44,12 +45,20 @@ def submit_inquiry(req: InquiryReq, db: Session = Depends(get_db)):
     }
 
 
+def _require_admin(user: User) -> None:
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    if "admin" not in roles:
+        raise HTTPException(403, "Admin access required")
+
+
 @router.get("", summary="List all inquiries (admin)")
 def list_inquiries(
     status: Optional[str] = Query(None),
     limit: int = 50,
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin(user)
     q = db.query(Inquiry).order_by(Inquiry.created_at.desc())
     if status:
         q = q.filter(Inquiry.status == status)
@@ -61,10 +70,15 @@ def list_inquiries(
 
 
 @router.put("/{inquiry_id}", summary="Update inquiry status (admin)")
-def update_inquiry(inquiry_id: str, payload: dict, db: Session = Depends(get_db)):
+def update_inquiry(
+    inquiry_id: str,
+    payload: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin(user)
     inq = db.query(Inquiry).filter(Inquiry.id == inquiry_id).first()
     if not inq:
-        from fastapi import HTTPException
         raise HTTPException(404, "Inquiry not found")
     for field in ["status"]:
         if field in payload:

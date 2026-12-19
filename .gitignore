@@ -116,6 +116,8 @@ backend/ml/runs/
 !backend/assets/floor_plans/builder_*.png
 
 # Local scratch notes, evaluation tools, and diagrams (excluded from remote)
+ai-modification.md
+ponytail.md
 GTA_WALKTHROUGH_CONTEXT.md
 backend-ai/GTA_WALKTHROUGH_CONTEXT.md
 backend-ai/FIRST_PERSON_WALKTHROUGH_SPEC.md

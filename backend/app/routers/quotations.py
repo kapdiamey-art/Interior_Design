@@ -180,8 +180,21 @@ def generate_quotation(
     }
 
 
+def _ensure_quotation_access(project_id: str, user: User, db: Session) -> None:
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    if any(r in ("admin", "consultant", "team", "team_manager", "team_coordinator") for r in roles):
+        return
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project or project.user_id != user.id:
+        raise HTTPException(403, "Not authorized to access this quotation")
+
+
 @router.get("/{quotation_id_or_project_id}", summary="Get quotation details")
-def get_quotation(quotation_id_or_project_id: str, db: Session = Depends(get_db)):
+def get_quotation(
+    quotation_id_or_project_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     q = db.query(Quotation).filter(
         (Quotation.id == quotation_id_or_project_id) |
         (Quotation.project_id == quotation_id_or_project_id)
@@ -189,6 +202,7 @@ def get_quotation(quotation_id_or_project_id: str, db: Session = Depends(get_db)
     
     if not q:
         raise HTTPException(404, "Quotation not found")
+    _ensure_quotation_access(q.project_id, user, db)
     return {
         "id": q.id,
         "project_id": q.project_id,
@@ -212,7 +226,11 @@ def get_quotation(quotation_id_or_project_id: str, db: Session = Depends(get_db)
 
 
 @router.get("/{project_id_or_quotation_id}/download", summary="Download quotation PDF file")
-def download_quotation(project_id_or_quotation_id: str, db: Session = Depends(get_db)):
+def download_quotation(
+    project_id_or_quotation_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     q = db.query(Quotation).filter(
         (Quotation.id == project_id_or_quotation_id) |
         (Quotation.project_id == project_id_or_quotation_id)
@@ -221,15 +239,17 @@ def download_quotation(project_id_or_quotation_id: str, db: Session = Depends(ge
     if not q:
         project = db.query(Project).filter(Project.id == project_id_or_quotation_id).first()
         if project:
-            user = db.query(User).filter(User.id == project.user_id).first()
-            if not user:
-                user = db.query(User).filter(User.role.ilike("%admin%")).first()
-            if user:
-                gen_res = generate_quotation(project.id, user=user, db=db)
+            _ensure_quotation_access(project.id, user, db)
+            owner = db.query(User).filter(User.id == project.user_id).first()
+            if not owner:
+                owner = db.query(User).filter(User.role.ilike("%admin%")).first()
+            if owner:
+                gen_res = generate_quotation(project.id, user=owner, db=db)
                 q = db.query(Quotation).filter(Quotation.id == gen_res["id"]).first()
     
     if not q:
         raise HTTPException(404, "Quotation not found for this project")
+    _ensure_quotation_access(q.project_id, user, db)
         
     safe_ref = (q.quotation_no or q.id[:8]).replace("/", "-")
     pdf_filename = f"quotation_{safe_ref}.pdf"

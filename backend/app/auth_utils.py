@@ -1,5 +1,6 @@
 import os
 import datetime
+import warnings
 from typing import Optional
 from jose import JWTError, jwt
 from fastapi import HTTPException, Depends, status
@@ -8,7 +9,13 @@ from sqlalchemy.orm import Session
 from .db import get_db
 from .models import User
 
-JWT_SECRET = os.getenv("JWT_SECRET", "supersecretjwtkey")
+JWT_SECRET = os.getenv("JWT_SECRET")
+if not JWT_SECRET:
+    if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        raise RuntimeError("JWT_SECRET environment variable must be set in production")
+    warnings.warn("JWT_SECRET is not set; using a development-only fallback secret.", stacklevel=2)
+    JWT_SECRET = os.getenv("DEV_JWT_SECRET", "dev-only-insecure-secret-change-in-prod")
+
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 
@@ -44,6 +51,8 @@ def current_user(
     user = db.query(User).filter(User.id == payload["sub"]).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if (user.status or "active").lower() in ("suspended", "inactive", "rejected"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended or inactive")
     return user
 
 

@@ -1552,14 +1552,13 @@ export default function TrackPage() {
                 </div>
               </div>
               <div className="flex gap-2">
-                <a
-                  href={quotationsAPI.download(projectId)}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={() => quotationsAPI.download(projectId).catch(() => toast.error('Failed to download quotation PDF'))}
                   className="flex-1 py-2.5 bg-[#161D1A] hover:bg-stone-800 text-white rounded-xl font-bold text-center flex items-center justify-center gap-1.5 transition text-xs"
                 >
                   <Download className="w-3.5 h-3.5" /> Download Quotation PDF
-                </a>
+                </button>
               </div>
             </div>
           </div>

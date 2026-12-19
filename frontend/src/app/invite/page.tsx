@@ -55,7 +55,11 @@ function InviteContent() {
     try {
       const res = await enterpriseAPI.acceptInvitation(token)
       if (res.data.access_token && res.data.user) {
-        localStorage.setItem('token', res.data.access_token)
+        useAuthStore.getState().setToken(
+          res.data.access_token,
+          res.data.user.id,
+          res.data.user.role || 'customer'
+        )
         useAuthStore.getState().setUser(res.data.user)
       }
       toast.success("Invitation accepted! Welcome to your customer portal. 🎉")

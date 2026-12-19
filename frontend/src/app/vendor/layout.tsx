@@ -15,14 +15,22 @@ export default function VendorLayout({ children }: { children: React.ReactNode }
   const { profile, loadOnboarding } = useVendorStore()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  const [hydrated, setHydrated] = useState(false)
 
   useEffect(() => {
-    if (!isLoggedIn) {
+    setHydrated(true)
+  }, [])
+
+  useEffect(() => {
+    if (!hydrated) return
+    const roles = (user?.role || '').split(',').map((r) => r.trim().toLowerCase())
+    const isVendorOrAdmin = roles.includes('vendor') || roles.includes('admin')
+    if (!isLoggedIn || !isVendorOrAdmin) {
       router.push('/login')
     } else {
       loadOnboarding()
     }
-  }, [isLoggedIn, router, loadOnboarding])
+  }, [hydrated, isLoggedIn, user, router, loadOnboarding])
 
   // Close sidebar on navigation change
   useEffect(() => {

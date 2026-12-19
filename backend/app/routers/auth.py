@@ -84,6 +84,12 @@ def signup(req: SignupReq, db: Session = Depends(get_db)):
     _otp_store[contact] = otp
     _otp_rate[contact] = rate + 1
 
+    # Restrict self-signup roles
+    ALLOWED_SIGNUP_ROLES = {"customer", "vendor", "enterprise"}
+    requested_role = (req.role or "customer").strip().lower()
+    if requested_role not in ALLOWED_SIGNUP_ROLES:
+        raise HTTPException(400, f"Role '{req.role}' is not allowed for self-signup")
+
     # Upsert user
     user = None
     if req.phone:
@@ -93,18 +99,17 @@ def signup(req: SignupReq, db: Session = Depends(get_db)):
 
     if not user:
         # Brand new user — create with this role
-        status = "pending_verification" if req.role and ("team" in req.role.lower() or "vendor" in req.role.lower()) else "active"
-        user = User(phone=req.phone, email=req.email, name=req.name or "User", role=req.role or "customer", status=status)
+        status = "pending_verification" if requested_role == "vendor" else "active"
+        user = User(phone=req.phone, email=req.email, name=req.name or "User", role=requested_role, status=status)
         db.add(user)
         db.commit()
         db.refresh(user)
     else:
         # Existing user signing up for a new role — append role without removing old ones
-        if req.role:
-            _add_role(user, req.role, db)
-            if "team" in req.role.lower() or "vendor" in req.role.lower():
-                user.status = "pending_verification"
-                db.commit()
+        _add_role(user, requested_role, db)
+        if requested_role == "vendor" and user.status == "active":
+            user.status = "pending_verification"
+            db.commit()
 
     # In dev, print OTP to console
     print(f"\n{'='*40}")
@@ -182,6 +187,8 @@ def verify_otp(req: VerifyOTPReq, db: Session = Depends(get_db)):
 
     if not user:
         raise HTTPException(404, "User not found")
+    if (user.status or "active").lower() in ("suspended", "inactive", "rejected"):
+        raise HTTPException(403, "Account is suspended or inactive")
 
     # ── Strict Role portal guard ───────────────────────────────────────────────
     if req.role:
@@ -201,16 +208,76 @@ def verify_otp(req: VerifyOTPReq, db: Session = Depends(get_db)):
 
 @router.post("/supabase-sync", response_model=TokenResponse, summary="Sync Supabase user and issue platform JWT")
 def supabase_sync(req: SupabaseSyncReq, db: Session = Depends(get_db)):
+    import os
+    import requests as http_requests
+    from jose import JWTError, jwt as jose_jwt
+
+    ALLOWED_SYNC_ROLES = {"customer", "vendor", "enterprise"}
+    requested_role = (req.role or "customer").strip().lower()
+    if requested_role not in ALLOWED_SYNC_ROLES:
+        raise HTTPException(400, f"Role '{req.role}' is not allowed for self-sync")
+
     clean_email = req.email.strip().lower()
+    supabase_id = req.supabase_id
+
+    supabase_jwt_secret = os.getenv("SUPABASE_JWT_SECRET")
+    supabase_url = (os.getenv("SUPABASE_URL") or "").rstrip("/")
+    supabase_anon_key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("SUPABASE_PUBLISHABLE_KEY") or ""
+
+    if supabase_jwt_secret or supabase_url or os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if not req.access_token:
+            raise HTTPException(401, "Supabase access_token is required")
+
+        verified_email = None
+        verified_sub = None
+
+        if supabase_jwt_secret:
+            try:
+                supa_payload = jose_jwt.decode(
+                    req.access_token,
+                    supabase_jwt_secret,
+                    algorithms=["HS256"],
+                    options={"verify_aud": False},
+                )
+                verified_email = (supa_payload.get("email") or "").strip().lower()
+                verified_sub = supa_payload.get("sub")
+            except JWTError:
+                verified_email = None
+
+        # Fallback to Supabase Auth API (handles ES256/RS256 asymmetric JWTs)
+        if not verified_email and supabase_url and supabase_anon_key:
+            try:
+                resp = http_requests.get(
+                    f"{supabase_url}/auth/v1/user",
+                    headers={
+                        "Authorization": f"Bearer {req.access_token}",
+                        "apikey": supabase_anon_key,
+                    },
+                    timeout=8,
+                )
+                if resp.status_code == 200:
+                    supa_user = resp.json()
+                    verified_email = (supa_user.get("email") or "").strip().lower()
+                    verified_sub = supa_user.get("id")
+            except Exception:
+                pass
+
+        if not verified_email or not verified_sub:
+            raise HTTPException(401, "Invalid or expired Supabase access token")
+        clean_email = verified_email
+        supabase_id = verified_sub
+
     user = db.query(User).filter(User.email == clean_email).first()
+    if user and (user.status or "active").lower() in ("suspended", "inactive", "rejected"):
+        raise HTTPException(403, "Account is suspended or inactive")
 
     if not user:
         clean_name = req.name.strip() if req.name else clean_email.split("@")[0]
         user = User(
-            id=req.supabase_id,
+            id=supabase_id,
             email=clean_email,
             name=clean_name,
-            role=req.role or "customer",
+            role=requested_role,
             status="active"
         )
         db.add(user)

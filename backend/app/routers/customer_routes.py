@@ -54,11 +54,12 @@ def list_typologies(
 @router.get("/projects/{project_id}/typology", summary="The layout chosen for this home")
 def get_project_typology(
     project_id: str,
-    user: Optional[User] = Depends(optional_user),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
     query = db.query(Project).filter(Project.id == project_id)
-    if user:
+    if "admin" not in roles:
         query = query.filter(Project.user_id == user.id)
     project = query.first()
     if not project:
@@ -73,12 +74,13 @@ def get_project_typology(
 def set_project_typology(
     project_id: str,
     req: TypologyChoiceReq,
-    user: Optional[User] = Depends(optional_user),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     """Used by the onboarding step and by the change control shown afterwards."""
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
     query = db.query(Project).filter(Project.id == project_id)
-    if user:
+    if "admin" not in roles:
         query = query.filter(Project.user_id == user.id)
     project = query.first()
     if not project:
@@ -934,60 +936,7 @@ def create_service_request(
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
 
-def _populate_default_tracking(project_id: str, project: Project, db: Session):
-    trackings = []
-    # Try using room items first
-    for room in project.rooms:
-        for item in room.items:
-            from ..models import VendorAssignment
-            va = db.query(VendorAssignment).filter(
-                VendorAssignment.project_id == project_id,
-                VendorAssignment.item_id == item.id
-            ).first()
-            
-            initial_status = "ordered"
-            if va and va.status:
-                initial_status = va.status.lower()
-                if initial_status in ["received_order", "assigned"]:
-                    initial_status = "ordered"
-
-            track = ItemTracking(
-                project_id=project_id,
-                room_name=room.room_type,
-                item_name=item.product.name if item.product else "Furniture Item",
-                status=initial_status,
-                expected_date=(datetime.datetime.utcnow() + datetime.timedelta(days=14)).strftime("%Y-%m-%d"),
-                actual_date="",
-                remarks=""
-            )
-            db.add(track)
-            trackings.append(track)
-            
-    if not trackings:
-        # Fallback to standard BHK defaults
-        default_items = [
-            ("Hall", "Velvet Sofa"),
-            ("Hall", "TV Unit"),
-            ("Bedroom", "King Size Bed"),
-            ("Bedroom", "Wardrobe"),
-            ("Kitchen", "Modular Cabinets"),
-            ("Kitchen", "Granite Counter")
-        ]
-        for room, item in default_items:
-            track = ItemTracking(
-                project_id=project_id,
-                room_name=room,
-                item_name=item,
-                status="ordered",
-                expected_date=(datetime.datetime.utcnow() + datetime.timedelta(days=14)).strftime("%Y-%m-%d"),
-                actual_date="",
-                remarks=""
-            )
-            db.add(track)
-            trackings.append(track)
-            
-    db.commit()
-    return db.query(ItemTracking).filter(ItemTracking.project_id == project_id).all()
+from ..services.tracking_service import populate_default_tracking as _populate_default_tracking
 
 
 @router.get("/stats")
@@ -1180,6 +1129,21 @@ def create_project_payment(
     amount = payload.get("amount")
     if not milestone_name or amount is None:
         raise HTTPException(400, "milestoneName and amount are required")
+    if float(amount) <= 0:
+        raise HTTPException(400, "Payment amount must be positive")
+
+    # Check active quotation before recording payment
+    q = (
+        db.query(Quotation)
+        .filter(
+            Quotation.project_id == project_id,
+            Quotation.status.notin_(["cancelled", "expired", "paid", "converted"]),
+        )
+        .order_by(Quotation.created_at.desc())
+        .first()
+    )
+    if q and float(amount) < float(q.total or 0):
+        raise HTTPException(400, f"Payment amount must cover the quotation total (₹{q.total:,.2f})")
         
     tx_id = f"TXN{int(datetime.datetime.utcnow().timestamp())}{random.randint(1000, 9999)}"
     payment = Payment(
@@ -1239,13 +1203,18 @@ def create_project_payment(
     payment_mode = payload.get("payment_mode", "online")
     ref = payload.get("reference", tx_id)
     
-    # Also update any active quotation for this project to paid
-    q = db.query(Quotation).filter(Quotation.project_id == project_id).order_by(Quotation.created_at.desc()).first()
+    # Mark the active quotation paid and commit its reserved stock
     if q:
         q.status = "paid"
         q.paid_at = datetime.datetime.utcnow()
         q.payment_mode = payment_mode
         q.payment_reference = ref
+        from ..services.inventory_service import commit_stock
+        for item in (q.line_items or []):
+            pid = item.get("product_id") or item.get("sku")
+            qty = int(item.get("qty") or item.get("quantity") or 1)
+            if pid and pid not in ("PKG", "SVC"):
+                commit_stock(db, pid, quantity=qty, reference_id=q.id)
         
     db.commit()
     return {"status": "success", "transactionId": tx_id, "payment_mode": payment_mode}

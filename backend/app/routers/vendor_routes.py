@@ -205,17 +205,30 @@ def get_onboarding_status(
     }
 
 
+def _require_vendor_or_admin(user: User, db: Session) -> Optional[Vendor]:
+    """Ensure caller has vendor or admin role (or an existing Vendor profile)."""
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    vendor = db.query(Vendor).filter(Vendor.user_id == user.id).first()
+    if "admin" not in roles and "vendor" not in roles and not vendor:
+        raise HTTPException(status_code=403, detail="Vendor or admin role required")
+    return vendor
+
+
 @router.put("/onboarding", summary="Upload vendor onboarding KYC documents")
 def upload_vendor_documents(
     vendorId: str = Form(...),
     gstCertificate: Optional[UploadFile] = File(None),
     panCard: Optional[UploadFile] = File(None),
     bankDetails: Optional[UploadFile] = File(None),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db)
 ):
     vendor = db.query(Vendor).filter(Vendor.id == vendorId).first()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    if vendor.user_id != user.id and "admin" not in roles:
+        raise HTTPException(status_code=403, detail="Not authorized to upload documents for this vendor")
     
     doc = db.query(VendorDocument).filter(VendorDocument.vendor_id == vendor.id).first()
     if not doc:
@@ -244,20 +257,9 @@ def upload_vendor_documents(
         doc.bank_details = save_doc_file(bankDetails, "bank_details")
         uploaded_files.append({"label": "bankDetails", "url": doc.bank_details})
 
-    # Auto review simulation: if all files are uploaded, auto-approve vendor in sandbox
-    vendor.status = "UNDER_REVIEW"
-    if doc.gst_certificate and doc.pan_card and doc.bank_details:
-        doc.approval_status = "APPROVED"
-        vendor.status = "APPROVED"
-        vendor.active = True
-        
-        # Add approval notification
-        approved_notif = VendorNotification(
-            vendor_id=vendor.id,
-            type="PROFILE_APPROVED",
-            message="Your vendor profile has been APPROVED! You are now active in the directory."
-        )
-        db.add(approved_notif)
+    # Require admin approval after KYC document upload (no sandbox auto-approval)
+    vendor.status = "UNDER_REVIEW" if (doc.gst_certificate and doc.pan_card and doc.bank_details) else "PENDING"
+    doc.approval_status = "PENDING"
 
     db.commit()
     return {"success": True, "documents": uploaded_files, "status": vendor.status}
@@ -273,7 +275,7 @@ def get_vendor_dashboard(
     from ..db import sync_demo_data, sync_project_vendor_assignments
     sync_demo_data(db)
     
-    vendor = db.query(Vendor).filter(Vendor.user_id == user.id).first()
+    vendor = _require_vendor_or_admin(user, db)
     if not vendor:
         vendor = Vendor(
             id=str(uuid.uuid4()),
@@ -281,24 +283,18 @@ def get_vendor_dashboard(
             name=user.name or "Vendor Partner",
             phone=user.phone or "+919900001111",
             email=user.email or "vendor@example.com",
-            gst_no="29AABCS1429B1Z1",
+            gst_no="",
             categories=["Furniture", "Lighting", "Kitchen Cabinets", "Wardrobes", "Flooring", "Curtains", "Decor"],
             rating=4.5,
-            active=True,
-            serviceable_pincodes=["560001", "560002", "560078", "560100"],
+            active=False,
+            serviceable_pincodes=[],
             business_name=f"{user.name or 'Vendor'} Interiors",
             owner_name=user.name or "Vendor Partner",
-            status="APPROVED"
+            status="PENDING"
         )
         db.add(vendor)
         db.commit()
         db.refresh(vendor)
-    else:
-        # Ensure active vendor status is APPROVED
-        if vendor.status != "APPROVED" or not vendor.active:
-            vendor.status = "APPROVED"
-            vendor.active = True
-            db.commit()
     
     # Self-healing sync hook for assignments
     all_projects = db.query(Project).all()
@@ -438,26 +434,9 @@ def list_vendor_products(
     user: User = Depends(current_user),
     db: Session = Depends(get_db)
 ):
-    vendor = db.query(Vendor).filter(Vendor.user_id == user.id).first()
+    vendor = _require_vendor_or_admin(user, db)
     if not vendor:
-        vendor = Vendor(
-            id=str(uuid.uuid4()),
-            user_id=user.id,
-            name=user.name or "Vendor Partner",
-            phone=user.phone or "+919900001111",
-            email=user.email or "vendor@example.com",
-            gst_no="29AABCS1429B1Z1",
-            categories=["Furniture", "Lighting", "Kitchen Cabinets", "Wardrobes", "Flooring", "Curtains", "Decor"],
-            rating=4.5,
-            active=True,
-            serviceable_pincodes=["560001", "560002", "560078", "560100"],
-            business_name=f"{user.name or 'Vendor'} Interiors",
-            owner_name=user.name or "Vendor Partner",
-            status="APPROVED"
-        )
-        db.add(vendor)
-        db.commit()
-        db.refresh(vendor)
+        raise HTTPException(status_code=403, detail="Vendor profile not found or not yet created")
 
     products = db.query(VendorProduct).filter(VendorProduct.vendor_id == vendor.id, VendorProduct.is_archived == False).all()
     
@@ -568,26 +547,9 @@ def create_vendor_product(
     user: User = Depends(current_user),
     db: Session = Depends(get_db)
 ):
-    vendor = db.query(Vendor).filter(Vendor.user_id == user.id).first()
-    if not vendor:
-        vendor = Vendor(
-            id=str(uuid.uuid4()),
-            user_id=user.id,
-            name=user.name or "Vendor Partner",
-            phone=user.phone or "+919900001111",
-            email=user.email or "vendor@example.com",
-            gst_no="29AABCS1429B1Z1",
-            categories=["Furniture", "Lighting", "Kitchen Cabinets", "Wardrobes", "Flooring", "Curtains", "Decor"],
-            rating=4.5,
-            active=True,
-            serviceable_pincodes=["560001", "560002", "560078", "560100"],
-            business_name=f"{user.name or 'Vendor'} Interiors",
-            owner_name=user.name or "Vendor Partner",
-            status="APPROVED"
-        )
-        db.add(vendor)
-        db.commit()
-        db.refresh(vendor)
+    vendor = _require_vendor_or_admin(user, db)
+    if not vendor or vendor.status != "APPROVED":
+        raise HTTPException(status_code=403, detail="Vendor profile must be approved by an admin before adding products")
 
     existing_product = db.query(VendorProduct).filter(VendorProduct.sku == payload.sku).first()
     if existing_product:

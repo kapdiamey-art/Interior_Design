@@ -98,17 +98,13 @@ export default function QuotationPage() {
     window.open(`https://wa.me/?text=${text}`, '_blank')
   }
 
-  const handleDownloadPDF = () => {
-    // Download the backend-generated PDF directly
-    const url = quotationsAPI.download(projectId)
-    const a = document.createElement('a')
-    a.href = url
-    a.target = '_blank'
-    a.rel = 'noopener noreferrer'
-    a.download = `Quotation_${quotation?.quotation_no || (quotation?.quotation_id || quotation?.id)?.substring(0, 8)?.toUpperCase() || 'INTERIORAI'}.pdf`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
+  const handleDownloadPDF = async () => {
+    const filename = `Quotation_${quotation?.quotation_no || (quotation?.quotation_id || quotation?.id)?.substring(0, 8)?.toUpperCase() || 'INTERIORAI'}.pdf`
+    try {
+      await quotationsAPI.download(projectId, filename)
+    } catch {
+      toast.error('Failed to download quotation PDF')
+    }
   }
 
   const emailBody = useCallback(() => {
@@ -359,15 +355,14 @@ export default function QuotationPage() {
                   <Mail className="w-3.5 h-3.5 text-[#059669]" /> Share via Email
                 </a>
                 {quotation.status === 'approved' && (
-                  <a
-                    href={projectsAPI.downloadFloorPlan(projectId)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => projectsAPI.downloadFloorPlan(projectId).catch(() => toast.error('Failed to download floor plan'))}
                     id="download-floorplan-btn"
                     className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-[#059669] font-bold px-4 py-2 rounded-xl transition border border-emerald-200/80 text-xs"
                   >
                     <FileText className="w-3.5 h-3.5" /> Floor Plan PDF
-                  </a>
+                  </button>
                 )}
               </div>
             </div>

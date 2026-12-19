@@ -41,7 +41,9 @@ def queue_render(
     from ..models import Project as _GateProject
     gate_project = db.query(_GateProject).filter(_GateProject.id == room.project_id).first()
     is_admin = "admin" in [r.strip() for r in (user.role or "").split(",")]
-    if not is_admin and not (gate_project and (gate_project.premium_render_credits or 0) > 0):
+    if not gate_project or (gate_project.user_id != user.id and not is_admin):
+        raise HTTPException(403, "Not authorized to render rooms for this project")
+    if not is_admin and (gate_project.premium_render_credits or 0) <= 0:
         raise HTTPException(
             402,
             "Photoreal Gemini renders unlock once your quotation is paid. "

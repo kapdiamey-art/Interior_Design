@@ -28,13 +28,26 @@ axiosInstance.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       if (typeof window !== 'undefined') {
-        localStorage.removeItem('access_token')
-        // Optional: redirect to login or emit logout event
+        import('@/stores/authStore').then((m) => m.useAuthStore.getState().logout()).catch(() => {
+          localStorage.removeItem('access_token')
+        })
       }
     }
     return Promise.reject(error)
   }
 )
+
+export async function downloadProtectedFile(url: string, fallbackFilename: string): Promise<void> {
+  const res = await axiosInstance.get(url, { responseType: 'blob' })
+  const blobUrl = window.URL.createObjectURL(res.data)
+  const a = document.createElement('a')
+  a.href = blobUrl
+  a.download = fallbackFilename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  window.URL.revokeObjectURL(blobUrl)
+}
 
 // Auth API
 export const authAPI = {
@@ -47,7 +60,7 @@ export const authAPI = {
   verifyOtp: (data: { email?: string; phone?: string; otp: string; role?: string }) =>
     axiosInstance.post('/api/v1/auth/verify-otp', data),
   
-  supabaseSync: (data: { supabase_id: string; email: string; name?: string; role?: string }) =>
+  supabaseSync: (data: { supabase_id: string; email: string; name?: string; role?: string; access_token?: string }) =>
     axiosInstance.post('/api/v1/auth/supabase-sync', data),
 
   me: () =>
@@ -64,7 +77,7 @@ export const projectsAPI = {
   delete: (projectId: string) =>
     axiosInstance.delete(`/api/v1/customer/projects/${projectId}`),  
   downloadFloorPlan: (projectId: string) =>
-    `${API_BASE_URL}/api/v1/projects/${projectId}/floor-plan/download?token=${typeof window !== 'undefined' ? localStorage.getItem('access_token') : ''}`,
+    downloadProtectedFile(`/api/v1/projects/${projectId}/floor-plan/download`, `FloorPlan_${projectId.slice(0, 8)}.pdf`),
 
   
   create: (data: {
@@ -247,8 +260,8 @@ export const quotationsAPI = {
   get: (projectId: string) =>
     axiosInstance.get(`/api/v1/quotations/${projectId}`),
   
-  download: (projectId: string) =>
-    `${API_BASE_URL}/api/v1/quotations/${projectId}/download?token=${typeof window !== 'undefined' ? localStorage.getItem('access_token') : ''}`,
+  download: (projectId: string, filename?: string) =>
+    downloadProtectedFile(`/api/v1/quotations/${projectId}/download`, filename || `Quotation_${projectId.slice(0, 8)}.pdf`),
 }
 
 // Vendors API
@@ -304,7 +317,7 @@ export const inquiryAPI = {
     quotation_id?: string;
     source?: string;
   }) =>
-    axiosInstance.post('/api/v1/inquiry/submit', data),
+    axiosInstance.post('/api/v1/inquiry', data),
 }
 
 // Admin API
@@ -464,8 +477,8 @@ export const adminAPI = {
   // Audit Logs & Reports
   getAuditLogs: () =>
     axiosInstance.get('/api/v1/admin/audit-logs'),
-  getReportUrl: (category: string) =>
-    `${API_BASE_URL}/api/v1/admin/reports?category=${category}&token=${typeof window !== 'undefined' ? localStorage.getItem('access_token') : ''}`,
+  downloadReport: (category: string) =>
+    downloadProtectedFile(`/api/v1/admin/reports?category=${encodeURIComponent(category)}`, `report_${category}.csv`),
 }
 
 // Customer Module API

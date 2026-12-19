@@ -440,7 +440,12 @@ def approve_vendor(
     
     vendor.status = "APPROVED"
     vendor.active = True
-    
+
+    if vendor.user_id:
+        linked_user = db.query(User).filter(User.id == vendor.user_id).first()
+        if linked_user and linked_user.status == "pending_verification":
+            linked_user.status = "active"
+
     doc = db.query(VendorDocument).filter(VendorDocument.vendor_id == vendor_id).first()
     if doc:
         doc.approval_status = "APPROVED"
@@ -743,34 +748,6 @@ def expire_quotation(
     db.commit()
     log_admin_action(db, admin.id, "QUOTE_EXPIRED", "Quotation", quotation_id)
     return {"message": "Quotation expired"}
-
-@router.post("/quotations/{quotation_id}/convert", summary="Convert quote to active project")
-def convert_quotation(
-    quotation_id: str,
-    db: Session = Depends(get_db),
-    admin: User = Depends(get_admin_user(["SUPER_ADMIN", "SALES_ADMIN"]))
-):
-    quote = db.query(Quotation).filter(Quotation.id == quotation_id).first()
-    if not quote:
-        raise HTTPException(404, "Quotation not found")
-    
-    quote.status = "ordered"
-    
-    project = db.query(Project).filter(Project.id == quote.project_id).first()
-    if project:
-        project.status = "ordered"
-        
-    audit = QuoteAudit(
-        id=str(uuid.uuid4()),
-        quotation_id=quotation_id,
-        action="CONVERTED",
-        changed_by=admin.id,
-        details="Converted quote to active ordered project"
-    )
-    db.add(audit)
-    db.commit()
-    log_admin_action(db, admin.id, "QUOTE_CONVERTED", "Quotation", quotation_id)
-    return {"message": "Quotation converted to project"}
 
 @router.get("/quotations/{quotation_id}/history", summary="Get quote audit trail history")
 def get_quote_history(

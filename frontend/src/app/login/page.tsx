@@ -102,6 +102,7 @@ export default function LoginPage() {
           email: userEmail,
           name: userName,
           role: 'customer',
+          access_token: session.access_token,
         })
 
         setToken(res.data.access_token, res.data.user_id, res.data.role)
@@ -227,6 +228,7 @@ export default function LoginPage() {
           email: cleanEmail,
           name: userName,
           role: 'customer',
+          access_token: data.session.access_token,
         })
 
         setToken(syncRes.data.access_token, syncRes.data.user_id, syncRes.data.role)
@@ -283,6 +285,7 @@ export default function LoginPage() {
           email: cleanEmail,
           name: cleanName,
           role: 'customer',
+          access_token: data.session.access_token,
         })
 
         setToken(syncRes.data.access_token, syncRes.data.user_id, syncRes.data.role)

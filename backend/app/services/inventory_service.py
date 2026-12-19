@@ -124,12 +124,21 @@ def reserve_stock(
     if not vp or not inv:
         return False
 
-    if inv.available_qty < quantity:
+    updated = (
+        db.query(Inventory)
+        .filter(Inventory.id == inv.id, Inventory.available_qty >= quantity)
+        .update(
+            {
+                Inventory.available_qty: Inventory.available_qty - quantity,
+                Inventory.reserved_qty: Inventory.reserved_qty + quantity,
+                Inventory.last_updated: datetime.datetime.utcnow(),
+            },
+            synchronize_session="fetch",
+        )
+    )
+    if updated == 0:
         return False
-
-    inv.available_qty -= quantity
-    inv.reserved_qty += quantity
-    inv.last_updated = datetime.datetime.utcnow()
+    db.refresh(inv)
 
     tx = InventoryTransaction(
         product_id=vp.id,
@@ -260,8 +269,12 @@ def reserve_quotation_inventory(db: Session, quotation_id: str) -> dict:
             else:
                 failed.append({"product_id": pid, "qty": qty, "reason": "Insufficient stock"})
 
+    if failed:
+        db.rollback()
+        return {"success": False, "reserved": [], "failed": failed}
+
     db.commit()
-    return {"success": len(failed) == 0, "reserved": reserved, "failed": failed}
+    return {"success": True, "reserved": reserved, "failed": []}
 
 
 def release_quotation_inventory(db: Session, quotation_id: str) -> dict:

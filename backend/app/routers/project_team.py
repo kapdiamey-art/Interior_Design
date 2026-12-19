@@ -272,9 +272,24 @@ def remove_assignment(
     db.commit()
     return {"status": "removed"}
 
+def _ensure_project_access(project_id: str, user: User, db: Session) -> None:
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    if any(r in ("admin", "team", "team_manager", "team_coordinator", "team_technician", "vendor", "consultant") for r in roles):
+        return
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project and project.user_id == user.id:
+        return
+    raise HTTPException(403, "Not authorized to access this project")
+
+
 # Assignment History Endpoint
 @router.get("/projects/{project_id}/assignments/history")
-def get_assignment_history(project_id: str, db: Session = Depends(get_db)):
+def get_assignment_history(
+    project_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _ensure_project_access(project_id, user, db)
     history = db.query(ProjectAssignment).filter(
         ProjectAssignment.project_id == project_id
     ).order_by(ProjectAssignment.assigned_at.desc()).all()
@@ -331,7 +346,12 @@ def assign_item_technician(
     return {"message": "Technician successfully assigned to item"}
 
 @router.get("/projects/{project_id}/progress")
-def get_project_progress(project_id: str, db: Session = Depends(get_db)):
+def get_project_progress(
+    project_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _ensure_project_access(project_id, user, db)
     # Run auto-detect delays check on loading dashboard/progress
     auto_detect_delays(project_id, db)
     
@@ -345,8 +365,10 @@ def get_project_progress(project_id: str, db: Session = Depends(get_db)):
 def update_project_progress(
     project_id: str,
     payload: dict,
-    db: Session = Depends(get_db)
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
+    _ensure_project_access(project_id, user, db)
     prog = payload.get("progress")
     reason = payload.get("reason", "Manual progress update")
     if prog is None:
@@ -376,7 +398,12 @@ def update_project_progress(
     return {"progress": float(prog)}
 
 @router.get("/projects/{project_id}/issues")
-def get_project_issues(project_id: str, db: Session = Depends(get_db)):
+def get_project_issues(
+    project_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _ensure_project_access(project_id, user, db)
     issues = db.query(Issue).filter(Issue.project_id == project_id).order_by(Issue.created_at.desc()).all()
     result = []
     for i in issues:
@@ -487,7 +514,14 @@ def create_issue_comment(
     }
 
 @router.get("/issues/{issue_id}/comments")
-def get_issue_comments(issue_id: str, db: Session = Depends(get_db)):
+def get_issue_comments(
+    issue_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    issue = db.query(Issue).filter(Issue.id == issue_id).first()
+    if issue:
+        _ensure_project_access(issue.project_id, user, db)
     comments = db.query(IssueComment).filter(IssueComment.issue_id == issue_id).order_by(IssueComment.created_at.asc()).all()
     result = []
     for c in comments:
@@ -538,7 +572,12 @@ def resolve_issue(
     return {"id": issue.id, "status": "RESOLVED", "resolution": res_text}
 
 @router.get("/projects/{project_id}/photos")
-def get_project_photos(project_id: str, db: Session = Depends(get_db)):
+def get_project_photos(
+    project_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _ensure_project_access(project_id, user, db)
     photos = db.query(ProjectPhoto).filter(ProjectPhoto.project_id == project_id).order_by(ProjectPhoto.uploaded_at.desc()).all()
     result = []
     for p in photos:
@@ -783,51 +822,7 @@ def get_team_dashboard_stats(
 
 
 
-def _populate_default_tracking(project_id: str, project: Project, db: Session):
-    trackings = []
-    for room in project.rooms:
-        for item in room.items:
-            track = ItemTracking(
-                project_id=project_id,
-                room_name=room.room_type,
-                item_name=item.product.name if item.product else "Furniture Item",
-                # Feedback 3.5 — the tracked row points at its product.
-                product_id=item.product_id,
-                vendor_status="ORDERED",
-                technician_status="NOT_RECEIVED",
-                photos=[],
-                status="ordered",
-                expected_date=(datetime.datetime.utcnow() + datetime.timedelta(days=14)).strftime("%Y-%m-%d"),
-                actual_date="",
-                remarks=""
-            )
-            db.add(track)
-            trackings.append(track)
-            
-    if not trackings:
-        default_items = [
-            ("Hall", "Velvet Sofa"),
-            ("Hall", "TV Unit"),
-            ("Bedroom", "King Size Bed"),
-            ("Bedroom", "Wardrobe"),
-            ("Kitchen", "Modular Cabinets"),
-            ("Kitchen", "Granite Counter")
-        ]
-        for room, item in default_items:
-            track = ItemTracking(
-                project_id=project_id,
-                room_name=room,
-                item_name=item,
-                status="ordered",
-                expected_date=(datetime.datetime.utcnow() + datetime.timedelta(days=14)).strftime("%Y-%m-%d"),
-                actual_date="",
-                remarks=""
-            )
-            db.add(track)
-            trackings.append(track)
-            
-    db.commit()
-    return db.query(ItemTracking).filter(ItemTracking.project_id == project_id).all()
+from ..services.tracking_service import populate_default_tracking as _populate_default_tracking
 
 
 @router.get("/projects/{project_id}/tracking")

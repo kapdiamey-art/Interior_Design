@@ -67,13 +67,13 @@ export default function AdminReportsPage() {
             <option value="quarter">This Quarter</option>
             <option value="year">This Year</option>
           </select>
-          <a
-            href={adminAPI.getReportUrl('all')}
-            download
+          <button
+            type="button"
+            onClick={() => adminAPI.downloadReport('all')}
             className="px-4 py-2 bg-[#A3E635] hover:bg-[#84CC16] text-[#0B0F0D] rounded-lg text-sm font-semibold transition-colors flex items-center gap-2"
           >
             <Download className="w-4 h-4" /> Export CSV
-          </a>
+          </button>
         </div>
       </div>
 

@@ -44,26 +44,6 @@ def get_vendor(vendor_id: str, db: Session = Depends(get_db)):
     return _vendor_out(vendor)
 
 
-@router.post("/{project_id}/allocate/{vendor_id}", summary="Allocate vendor to a project")
-def allocate_vendor(
-    project_id: str,
-    vendor_id: str,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
-    project = db.query(Project).filter(Project.id == project_id, Project.user_id == user.id).first()
-    if not project:
-        from fastapi import HTTPException
-        raise HTTPException(404, "Project not found")
-    vendor = db.query(Vendor).filter(Vendor.id == vendor_id).first()
-    if not vendor:
-        from fastapi import HTTPException
-        raise HTTPException(404, "Vendor not found")
-    project.status = "ordered"
-    db.commit()
-    return {"message": f"Vendor '{vendor.name}' allocated to project", "project_id": project_id}
-
-
 def _vendor_out(v: Vendor) -> dict:
     return {
         "id": v.id,

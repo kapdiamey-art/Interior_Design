@@ -214,13 +214,15 @@ def list_items(
     if not project:
         raise HTTPException(404, "Project not found")
 
-    rows = db.query(ItemTracking).filter(ItemTracking.project_id == project_id).all()
-    items = [_out(t, db) for t in rows]
-
     project_role = _project_role(user, project_id, db)
     can_vendor = _can_move_vendor_track(user, project_id, db)
     can_technician = _has_any(user, "admin", "team", "team_technician", "team_manager", "team_coordinator") \
         or project_role is not None
+    if project.user_id != user.id and not can_vendor and not can_technician:
+        raise HTTPException(403, "Not authorized to view items for this project")
+
+    rows = db.query(ItemTracking).filter(ItemTracking.project_id == project_id).all()
+    items = [_out(t, db) for t in rows]
     # 3.3 — a pure technician (on this project, or by account) only ever sees
     # the technician track, whatever the caller asked for.
     if project_role == "TECHNICIAN" and not _has_any(user, "admin"):
@@ -291,6 +293,11 @@ def update_vendor_status(
     row = db.query(ItemTracking).filter(ItemTracking.id == item_id).first()
     if not row:
         raise HTTPException(404, "Tracked item not found")
+    can_vendor = _can_move_vendor_track(user, row.project_id, db)
+    can_technician = _has_any(user, "admin", "team", "team_technician", "team_manager", "team_coordinator") \
+        or _project_role(user, row.project_id, db) is not None
+    if not (can_vendor or can_technician):
+        raise HTTPException(403, "Not authorized to delete photos on this item")
     if not _can_move_vendor_track(user, row.project_id, db):
         raise HTTPException(403, "The vendor status is updated by the supplier or the project's coordinator")
     if req.vendor_status not in VENDOR_STATUSES:
@@ -337,6 +344,11 @@ def update_technician_status(
     row = db.query(ItemTracking).filter(ItemTracking.id == item_id).first()
     if not row:
         raise HTTPException(404, "Tracked item not found")
+    can_vendor = _can_move_vendor_track(user, row.project_id, db)
+    can_technician = _has_any(user, "admin", "team", "team_technician", "team_manager", "team_coordinator") \
+        or _project_role(user, row.project_id, db) is not None
+    if not (can_vendor or can_technician):
+        raise HTTPException(403, "Not authorized to delete photos on this item")
     if req.technician_status not in TECHNICIAN_STATUSES:
         raise HTTPException(
             400, f"technician_status must be one of: {', '.join(TECHNICIAN_STATUSES)}"
@@ -380,6 +392,11 @@ async def upload_item_photo(
     row = db.query(ItemTracking).filter(ItemTracking.id == item_id).first()
     if not row:
         raise HTTPException(404, "Tracked item not found")
+    can_vendor = _can_move_vendor_track(user, row.project_id, db)
+    can_technician = _has_any(user, "admin", "team", "team_technician", "team_manager", "team_coordinator") \
+        or _project_role(user, row.project_id, db) is not None
+    if not (can_vendor or can_technician):
+        raise HTTPException(403, "Not authorized to delete photos on this item")
     if not _has_any(user, "admin", "vendor", "team", "team_technician", "team_manager", "team_coordinator"):
         raise HTTPException(403, "Not permitted to upload against this item")
 
@@ -424,6 +441,11 @@ def delete_item_photo(
     row = db.query(ItemTracking).filter(ItemTracking.id == item_id).first()
     if not row:
         raise HTTPException(404, "Tracked item not found")
+    can_vendor = _can_move_vendor_track(user, row.project_id, db)
+    can_technician = _has_any(user, "admin", "team", "team_technician", "team_manager", "team_coordinator") \
+        or _project_role(user, row.project_id, db) is not None
+    if not (can_vendor or can_technician):
+        raise HTTPException(403, "Not authorized to delete photos on this item")
     remaining = [p for p in (row.photos or []) if p.get("url") != url]
     if len(remaining) == len(row.photos or []):
         raise HTTPException(404, "Photo not found on this item")

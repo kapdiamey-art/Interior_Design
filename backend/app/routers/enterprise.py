@@ -445,6 +445,12 @@ def delete_project_typology(
     user: User = Depends(require_enterprise),
     db: Session = Depends(get_db)
 ):
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    project_q = db.query(Project).filter(Project.id == project_id)
+    if "admin" not in roles:
+        project_q = project_q.filter(Project.user_id == user.id)
+    if not project_q.first():
+        raise HTTPException(404, "Project not found")
     typ = db.query(Typology).filter(Typology.id == typology_id, Typology.project_id == project_id).first()
     if not typ:
         raise HTTPException(404, "Typology not found")
@@ -466,6 +472,12 @@ def assign_flats_to_typology(
     user: User = Depends(require_enterprise),
     db: Session = Depends(get_db)
 ):
+    roles = [r.strip().lower() for r in (user.role or "").split(",") if r.strip()]
+    project_q = db.query(Project).filter(Project.id == project_id)
+    if "admin" not in roles:
+        project_q = project_q.filter(Project.user_id == user.id)
+    if not project_q.first():
+        raise HTTPException(404, "Project not found")
     typ = db.query(Typology).filter(Typology.id == typology_id, Typology.project_id == project_id).first()
     if not typ:
         raise HTTPException(404, "Typology not found")
@@ -822,7 +834,7 @@ def accept_invitation(
         db.commit()
 
         from ..auth_utils import create_access_token
-        access_token = create_access_token({"sub": target_user.email, "role": target_user.role or "customer"})
+        access_token = create_access_token(target_user.id)
 
         return {
             "project_id": flat.customer_project_id,

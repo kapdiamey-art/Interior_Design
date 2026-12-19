@@ -165,16 +165,25 @@ def mark_quotation_paid(
     quotation = db.query(Quotation).filter(Quotation.id == quotation_id).first()
     if not quotation:
         raise HTTPException(404, "Quotation not found")
-    if quotation.status in ("paid", "converted"):
-        raise HTTPException(400, f"Quotation is already {quotation.status}")
+    if quotation.status in ("paid", "converted", "cancelled", "expired"):
+        raise HTTPException(400, f"Cannot mark a {quotation.status} quotation as paid")
     if req.payment_mode not in PAYMENT_MODES:
         raise HTTPException(400, f"payment_mode must be one of {PAYMENT_MODES}")
+    if req.amount is not None and float(req.amount) < float(quotation.total or 0):
+        raise HTTPException(400, "Payment amount cannot be less than quotation total")
 
     quotation.status = "paid"
     quotation.paid_at = datetime.datetime.utcnow()
     quotation.paid_by = user.id
     quotation.payment_mode = req.payment_mode
     quotation.payment_reference = req.payment_reference
+
+    from ..services.inventory_service import commit_stock
+    for item in (quotation.line_items or []):
+        pid = item.get("product_id") or item.get("sku")
+        qty = int(item.get("qty") or item.get("quantity") or 1)
+        if pid:
+            commit_stock(db, pid, quantity=qty, reference_id=quotation.id)
 
     project = db.query(Project).filter(Project.id == quotation.project_id).first()
     if project:
